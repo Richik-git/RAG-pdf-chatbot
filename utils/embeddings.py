@@ -3,12 +3,6 @@ from config import EMBEDDING_MODEL
 
 
 def get_embedding_model():
-    """
-    Return the OpenAI embedding model.
-    """
-
-    embeddings = OpenAIEmbeddings(
+    return OpenAIEmbeddings(
         model=EMBEDDING_MODEL
     )
-
-    return embeddings

@@ -1,15 +1,13 @@
-from typing import Dict, List
+from typing import List
 
 from langchain_core.documents import Document
 from langchain_openai import ChatOpenAI
 
-from config import (
-    LLM_MODEL,
-    TEMPERATURE,
+from config import LLM_MODEL, TEMPERATURE
+from utils.prompt import (
+    get_answer_prompt,
+    get_rewrite_prompt
 )
-
-from utils.prompt import get_prompt
-from utils.retriever import Retriever
 
 
 class Generator:
@@ -21,90 +19,134 @@ class Generator:
             temperature=TEMPERATURE
         )
 
-        self.prompt = get_prompt()
+        self.answer_prompt = get_answer_prompt()
+        self.rewrite_prompt = get_rewrite_prompt()
 
-        self.chain = self.prompt | self.llm
+    def _format_history(
+        self,
+        history
+    ):
 
-    def _build_context(
+        if not history:
+            return "No previous conversation."
+
+        lines = []
+
+        for message in history[-8:]:
+            role = message["role"]
+            content = message["content"]
+
+            lines.append(
+                f"{role}: {content}"
+            )
+
+        return "\n".join(lines)
+
+    def rewrite_question(
+        self,
+        question,
+        history
+    ):
+
+        if not history:
+            return question
+
+        prompt = self.rewrite_prompt.invoke({
+            "history": self._format_history(history),
+            "question": question
+        })
+
+        response = self.llm.invoke(prompt)
+
+        return response.content.strip()
+
+    def build_context(
         self,
         documents: List[Document]
-    ) -> str:
+    ):
 
-        context = ""
+        sections = []
 
         for document in documents:
 
-            page = document.metadata.get("page", 0) + 1
+            page = document.metadata.get(
+                "page",
+                0
+            ) + 1
 
-            context += f"\n========== PAGE {page} ==========\n"
-
-            context += document.page_content
-
-            context += "\n"
-
-        return context
-
-    def ask(
-        self,
-        question: str,
-        retriever: Retriever
-    ) -> Dict:
-
-        documents = retriever.retrieve(question)
-
-        question_lower = question.lower()
-
-        # -----------------------------------------
-        # Special handling for research papers
-        # -----------------------------------------
-
-        if any(
-            word in question_lower
-            for word in [
-                "title",
-                "author",
-                "authors",
-                "abstract",
-            ]
-        ):
-
-            first_page_docs = retriever.retrieve(
-                "title abstract authors"
+            source = document.metadata.get(
+                "document",
+                "Unknown document"
             )
 
-            existing = {
-                doc.page_content
-                for doc in documents
-            }
+            sections.append(
+                f"""
+Document: {source}
+Page: {page}
 
-            for doc in first_page_docs:
+{document.page_content}
+"""
+            )
 
-                if doc.page_content not in existing:
+        return "\n".join(sections)
 
-                    documents.insert(0, doc)
+    def stream_answer(
+        self,
+        question,
+        documents
+    ):
 
-        print("\n" + "=" * 80)
-        print("QUESTION:")
-        print(question)
-        print("=" * 80)
-
-        retriever.print_documents(documents)
-
-        context = self._build_context(documents)
-
-        response = self.chain.invoke(
-            {
-                "context": context,
-                "question": question,
-            }
-        )
-
-        pages = retriever.get_source_pages(
+        context = self.build_context(
             documents
         )
 
-        return {
-            "answer": response.content,
-            "documents": documents,
-            "pages": pages,
-        }
+        prompt = self.answer_prompt.invoke({
+            "context": context,
+            "question": question
+        })
+
+        for chunk in self.llm.stream(prompt):
+            if chunk.content:
+                yield chunk.content
+
+    def get_sources(
+        self,
+        documents
+    ):
+
+        sources = []
+
+        seen = set()
+
+        for document in documents:
+
+            source = document.metadata.get(
+                "document",
+                "Unknown document"
+            )
+
+            page = document.metadata.get(
+                "page",
+                0
+            ) + 1
+
+            key = (
+                source,
+                page
+            )
+
+            if key in seen:
+                continue
+
+            seen.add(key)
+
+            sources.append({
+                "document": source,
+                "page": page,
+                "content": document.page_content,
+                "score": document.metadata.get(
+                    "rerank_score"
+                )
+            })
+
+        return sources

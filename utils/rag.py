@@ -1,5 +1,4 @@
 import os
-from typing import Dict
 
 from utils.pdf_loader import load_pdf
 from utils.splitter import split_documents
@@ -9,31 +8,17 @@ from utils.vector_store import (
     create_vector_store,
     save_vector_store,
     load_vector_store,
-    vector_store_exists,
+    save_documents,
+    load_documents,
+    vector_store_exists
 )
 
-from utils.retriever import Retriever
+from utils.hybrid_retriever import HybridRetriever
+from utils.reranker import Reranker
 from utils.generator import Generator
 
 
 class RAG:
-    """
-    Complete RAG Pipeline
-
-    PDF
-      ↓
-    Loader
-      ↓
-    Splitter
-      ↓
-    Embeddings
-      ↓
-    FAISS
-      ↓
-    Retriever
-      ↓
-    Generator
-    """
 
     def __init__(self):
 
@@ -41,80 +26,136 @@ class RAG:
 
         self.generator = Generator()
 
-        self.retriever = None
+        self.reranker = Reranker(
+            top_k=5
+        )
 
-        self.current_pdf = None
+        self.vector_store = None
+        self.documents = []
+
+        self.retriever = None
 
         self.ready = False
 
-    def process_pdf(self, pdf_path: str) -> None:
-        """
-        Process a PDF.
+        if vector_store_exists():
 
-        If a FAISS index already exists, load it.
-        Otherwise create one and save it.
-        """
-
-        pdf_name = os.path.splitext(
-            os.path.basename(pdf_path)
-        )[0]
-
-        folder_name = pdf_name.replace(" ", "_")
-
-        if vector_store_exists(folder_name):
-
-            print("Loading existing FAISS index...")
-
-            vector_store = load_vector_store(
-                self.embedding_model,
-                folder_name,
+            self.vector_store = load_vector_store(
+                self.embedding_model
             )
 
-        else:
+            self.documents = load_documents()
 
-            print("Creating new FAISS index...")
+            if self.documents:
 
-            documents = load_pdf(pdf_path)
+                self.retriever = HybridRetriever(
+                    self.vector_store,
+                    self.documents
+                )
 
-            chunks = split_documents(documents)
+                self.ready = True
 
-            vector_store = create_vector_store(
-                chunks,
-                self.embedding_model,
+    def process_pdfs(
+        self,
+        pdf_paths
+    ):
+
+        all_documents = []
+
+        for pdf_path in pdf_paths:
+
+            documents = load_pdf(
+                pdf_path
             )
 
-            save_vector_store(
-                vector_store,
-                folder_name,
+            chunks = split_documents(
+                documents
             )
 
-            print("FAISS index saved.")
+            all_documents.extend(
+                chunks
+            )
 
-        self.retriever = Retriever(vector_store)
+        if not all_documents:
+            raise ValueError(
+                "No readable content found in the PDFs."
+            )
 
-        self.current_pdf = pdf_path
+        self.vector_store = create_vector_store(
+            all_documents,
+            self.embedding_model
+        )
+
+        save_vector_store(
+            self.vector_store
+        )
+
+        save_documents(
+            all_documents
+        )
+
+        self.documents = all_documents
+
+        self.retriever = HybridRetriever(
+            self.vector_store,
+            self.documents
+        )
 
         self.ready = True
 
-    def ask(self, question: str) -> Dict:
-        """
-        Ask a question.
-
-        Returns
-
-        {
-            "answer": "...",
-            "documents": [...],
-            "pages": [...]
-        }
-        """
+    def ask(
+        self,
+        question,
+        history=None,
+        selected_documents=None
+    ):
 
         if not self.ready:
             raise RuntimeError(
-                "Please process a PDF first."
+                "Please process documents first."
             )
 
-        return self.generator.ask(
+        search_query = self.generator.rewrite_question(
             question,
-            self.retriever,
+            history or []
         )
+
+        documents = self.retriever.retrieve(
+            search_query,
+            selected_documents
+        )
+
+        documents = self.reranker.rerank(
+            search_query,
+            documents
+        )
+
+        return {
+            "search_query": search_query,
+            "documents": documents,
+            "sources": self.generator.get_sources(
+                documents
+            )
+        }
+
+    def stream_answer(
+        self,
+        question,
+        documents
+    ):
+
+        return self.generator.stream_answer(
+            question,
+            documents
+        )
+
+    def get_document_names(self):
+
+        return sorted({
+            document.metadata.get(
+                "document"
+            )
+            for document in self.documents
+            if document.metadata.get(
+                "document"
+            )
+        })

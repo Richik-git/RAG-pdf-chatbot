@@ -1,36 +1,58 @@
 from langchain_core.prompts import ChatPromptTemplate
 
 
-def get_prompt():
-    """
-    Create the prompt template for the RAG chatbot.
-    """
+def get_answer_prompt():
 
-    return ChatPromptTemplate.from_template(
-        """
-You are an expert AI research assistant.
+    return ChatPromptTemplate.from_messages([
+        (
+            "system",
+            """
+You are a document question-answering assistant.
 
-Answer the user's question ONLY using the provided context.
+Answer the user's question only using the provided document context.
 
-If the answer is not present in the context, reply exactly:
+If the answer cannot be found in the provided context, say:
 
-"I couldn't find the answer in the uploaded document."
+"I couldn't find the answer in the provided documents."
 
-Instructions:
-- Be precise and concise.
-- If asked for authors, list every author.
-- If asked for the title, return only the title.
-- If asked to summarize, provide a concise summary.
-- If asked for bullet points, use bullet points.
-- Never use outside knowledge.
-- If multiple chunks contain relevant information, combine them into one coherent answer.
+Do not use outside knowledge.
+
+Be accurate, concise, and clear.
+
+When useful, mention the relevant document and page number.
 
 Context:
 {context}
-
-Question:
-{question}
-
-Answer:
 """
-    )
+        ),
+        (
+            "human",
+            "{question}"
+        )
+    ])
+
+
+def get_rewrite_prompt():
+
+    return ChatPromptTemplate.from_messages([
+        (
+            "system",
+            """
+Rewrite the user's latest question into a standalone search query.
+
+Use the conversation history to resolve references such as:
+"it", "they", "this", "that paper", "the previous study", and similar references.
+
+Do not answer the question.
+
+Return only the rewritten search query.
+
+Conversation:
+{history}
+"""
+        ),
+        (
+            "human",
+            "{question}"
+        )
+    ])

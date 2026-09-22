@@ -1,20 +1,17 @@
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from config import (
-    CHUNK_SIZE,
-    CHUNK_OVERLAP
-)
+from config import CHUNK_SIZE, CHUNK_OVERLAP
+
 
 def split_documents(documents):
-    """
-    Split LangChain Document objects into smaller chunks.
-    """
-
-    text_splitter = RecursiveCharacterTextSplitter(
+    splitter = RecursiveCharacterTextSplitter(
         chunk_size=CHUNK_SIZE,
         chunk_overlap=CHUNK_OVERLAP,
         length_function=len,
     )
 
-    chunks = text_splitter.split_documents(documents)
+    chunks = splitter.split_documents(documents)
+
+    for index, chunk in enumerate(chunks):
+        chunk.metadata["chunk_id"] = index
 
     return chunks
